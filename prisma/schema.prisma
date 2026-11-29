@@ -1,0 +1,429 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  VIEWER
+}
+
+enum KnowledgeSourceType {
+  DOCUMENT
+  CHAT_HISTORY
+  WEBSITE
+  DATABASE
+  TELEGRAM_LEARN
+  API
+}
+
+enum ProcessingStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  DELETED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum DbConnectionType {
+  POSTGRESQL
+  MYSQL
+  MONGODB
+}
+
+enum IngestionJobType {
+  DOCUMENT
+  CHAT_HISTORY
+  WEBSITE_CRAWL
+  DATABASE_SYNC
+  REINDEX
+  DELETE
+}
+
+model AdminUser {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         AdminRole @default(ADMIN)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  auditLogs AuditLog[]
+  feedback  UserFeedback[]
+
+  @@index([email])
+  @@map("admin_users")
+}
+
+model TelegramUser {
+  id           String   @id @default(uuid())
+  telegramId   String   @unique
+  username     String?
+  firstName    String?
+  lastName     String?
+  languageCode String?
+  isAdmin      Boolean  @default(false)
+  isBlocked    Boolean  @default(false)
+  metadata     Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  conversations Conversation[]
+
+  @@index([telegramId])
+  @@index([username])
+  @@map("telegram_users")
+}
+
+model Conversation {
+  id              String    @id @default(uuid())
+  telegramUserId  String
+  chatId          String
+  sessionId       String    @default(uuid())
+  title           String?
+  summary         String?
+  isActive        Boolean   @default(true)
+  lastMessageAt   DateTime  @default(now())
+  messageCount    Int       @default(0)
+  metadata        Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  telegramUser TelegramUser @relation(fields: [telegramUserId], references: [id], onDelete: Cascade)
+  messages     Message[]
+  feedback     UserFeedback[]
+
+  @@index([telegramUserId])
+  @@index([chatId])
+  @@index([sessionId])
+  @@index([lastMessageAt])
+  @@map("conversations")
+}
+
+model Message {
+  id               String      @id @default(uuid())
+  conversationId   String
+  telegramMessageId String?
+  role             MessageRole
+  content          String
+  tokensUsed       Int?
+  latencyMs        Int?
+  retrievedChunks  Json?
+  sources          Json?
+  model            String?
+  isUnanswered     Boolean     @default(false)
+  metadata         Json?
+  createdAt        DateTime    @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  feedback     UserFeedback[]
+
+  @@index([conversationId])
+  @@index([createdAt])
+  @@index([isUnanswered])
+  @@index([telegramMessageId])
+  @@map("messages")
+}
+
+model KnowledgeSource {
+  id          String              @id @default(uuid())
+  name        String
+  type        KnowledgeSourceType
+  description String?
+  config      Json?
+  isActive    Boolean             @default(true)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  documents KnowledgeDocument[]
+  websites  WebsiteSource[]
+  dbConns   DatabaseConnection[]
+  jobs      IngestionJob[]
+
+  @@index([type])
+  @@map("knowledge_sources")
+}
+
+model KnowledgeDocument {
+  id             String           @id @default(uuid())
+  sourceId       String?
+  fileName       String
+  originalName   String
+  mimeType       String?
+  fileSize       Int?
+  storageKey     String?
+  storageUrl     String?
+  sourceType     KnowledgeSourceType
+  category       String?
+  version        Int              @default(1)
+  checksum       String?
+  status         ProcessingStatus @default(PENDING)
+  chunkCount     Int              @default(0)
+  vectorStoreId  String?
+  errorMessage   String?
+  metadata       Json?
+  uploadedBy     String?
+  uploadedAt     DateTime         @default(now())
+  lastIndexedAt  DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  source KnowledgeSource?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  chunks KnowledgeChunk[]
+  jobs   IngestionJob[]
+
+  @@index([status])
+  @@index([sourceType])
+  @@index([category])
+  @@index([checksum])
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id         String   @id @default(uuid())
+  documentId String
+  chunkIndex Int
+  content    String
+  tokenCount Int?
+  qdrantId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  document KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+  @@index([qdrantId])
+  @@map("knowledge_chunks")
+}
+
+model WebsiteSource {
+  id              String           @id @default(uuid())
+  sourceId        String?
+  url             String
+  name            String?
+  maxPages        Int              @default(50)
+  crawlDepth      Int              @default(2)
+  includePaths    String[]         @default([])
+  excludePaths    String[]         @default([])
+  scheduleCron    String?
+  lastCrawledAt   DateTime?
+  lastSyncStatus  ProcessingStatus @default(PENDING)
+  pageCount       Int              @default(0)
+  respectRobots   Boolean          @default(true)
+  isActive        Boolean          @default(true)
+  metadata        Json?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  source KnowledgeSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  pages  WebsitePage[]
+  jobs   IngestionJob[]
+
+  @@index([url])
+  @@index([isActive])
+  @@map("website_sources")
+}
+
+model WebsitePage {
+  id             String           @id @default(uuid())
+  websiteId      String
+  url            String
+  title          String?
+  contentHash    String?
+  status         ProcessingStatus @default(PENDING)
+  documentId     String?
+  lastFetchedAt  DateTime?
+  isDeleted      Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  website WebsiteSource @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, url])
+  @@index([websiteId])
+  @@index([contentHash])
+  @@map("website_pages")
+}
+
+model DatabaseConnection {
+  id               String           @id @default(uuid())
+  sourceId         String?
+  name             String
+  type             DbConnectionType
+  host             String?
+  port             Int?
+  database         String?
+  username         String?
+  passwordEnc      String?
+  connectionUri    String?
+  selectedTables   String[]         @default([])
+  selectedCollections String[]      @default([])
+  syncCron         String?
+  lastSyncedAt     DateTime?
+  lastSyncStatus   ProcessingStatus @default(PENDING)
+  isReadOnly       Boolean          @default(true)
+  isActive         Boolean          @default(true)
+  metadata         Json?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  source KnowledgeSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  jobs   IngestionJob[]
+
+  @@index([type])
+  @@index([isActive])
+  @@map("database_connections")
+}
+
+model IngestionJob {
+  id           String           @id @default(uuid())
+  sourceId     String?
+  documentId   String?
+  websiteId    String?
+  dbConnId     String?
+  type         IngestionJobType
+  status       ProcessingStatus @default(PENDING)
+  progress     Int              @default(0)
+  totalItems   Int              @default(0)
+  processedItems Int            @default(0)
+  errorMessage String?
+  result       Json?
+  bullJobId    String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  source   KnowledgeSource?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  document KnowledgeDocument?  @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  website  WebsiteSource?      @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  dbConn   DatabaseConnection? @relation(fields: [dbConnId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([type])
+  @@index([createdAt])
+  @@map("ingestion_jobs")
+}
+
+model AIConfiguration {
+  id                    String   @id @default(uuid())
+  name                  String   @default("default")
+  isActive              Boolean  @default(true)
+  model                 String   @default("gpt-4o-mini")
+  systemInstructions    String   @db.Text
+  responseStyle         String   @default("professional")
+  temperature           Float    @default(0.3)
+  maxTokens             Int      @default(2048)
+  retrievalTopK         Int      @default(6)
+  retrievalThreshold    Float    @default(0.35)
+  fallbackResponse      String   @default("I don't have enough information in our knowledge base to answer that accurately. Please contact support for more help.")
+  language              String   @default("en")
+  includeSources        Boolean  @default(true)
+  maxContextTokens      Int      @default(6000)
+  metadata              Json?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([name])
+  @@map("ai_configurations")
+}
+
+model UserFeedback {
+  id             String   @id @default(uuid())
+  conversationId String?
+  messageId      String?
+  adminUserId    String?
+  telegramUserId String?
+  rating         Int?
+  comment        String?
+  isHelpful      Boolean?
+  createdAt      DateTime @default(now())
+
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message      Message?      @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  adminUser    AdminUser?    @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId])
+  @@index([messageId])
+  @@index([createdAt])
+  @@map("user_feedback")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  adminUserId String?
+  action      String
+  resource    String?
+  resourceId  String?
+  details     Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  adminUser AdminUser? @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+
+  @@index([adminUserId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model UsageAnalytics {
+  id               String   @id @default(uuid())
+  date             DateTime @db.Date
+  activeUsers      Int      @default(0)
+  messageCount     Int      @default(0)
+  aiRequestCount   Int      @default(0)
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  estimatedCostUsd Float    @default(0)
+  avgLatencyMs     Float    @default(0)
+  unansweredCount  Int      @default(0)
+  ingestionCount   Int      @default(0)
+  metadata         Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([date])
+  @@index([date])
+  @@map("usage_analytics")
+}
+
+model WebhookEvent {
+  id          String   @id @default(uuid())
+  updateId    String   @unique
+  processedAt DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+  @@map("webhook_events")
+}
+
+model FaqStat {
+  id          String   @id @default(uuid())
+  question    String
+  normalized  String   @unique
+  count       Int      @default(1)
+  lastAskedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([count])
+  @@map("faq_stats")
+}

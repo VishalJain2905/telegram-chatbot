@@ -1,0 +1,4 @@
+[01/02/2024, 11:20:00] Customer: Hi, is weekend support available?
+[01/02/2024, 11:21:10] Agent: Weekend support is limited to priority incidents for enterprise customers.
+[01/02/2024, 11:22:00] Customer: How do I escalate an outage?
+[01/02/2024, 11:23:15] Agent: Open a P1 ticket in the portal or message your account manager. On-call engineers respond within 15 minutes for enterprise plans.

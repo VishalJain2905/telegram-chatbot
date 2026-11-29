@@ -1,0 +1,13 @@
+Business FAQ
+
+Q: What are your support hours?
+A: Our support team is available Monday to Friday, 9:00 AM to 6:00 PM IST.
+
+Q: How do I request a refund?
+A: Refunds can be requested within 30 days of purchase through the billing portal or by emailing billing@example.com.
+
+Q: Do you offer enterprise plans?
+A: Yes. Enterprise plans include dedicated support, custom knowledge bases, and SLA-backed uptime.
+
+Q: How does the Telegram chatbot learn new information?
+A: Administrators can upload documents, import chat histories, crawl websites, or sync approved database tables. The system embeds and indexes content automatically without retraining the model.

@@ -1,0 +1,124 @@
+Source: https://portfolio-vishal-pi.vercel.app/
+
+# Vishal Jain — Full-Stack Developer for Hire · Web, E-commerce & AI Agents
+
+Taking on new projects. Senior Software Engineer · AI Systems Builder.
+Based in Indore, Madhya Pradesh, India (452010). Working with clients remotely.
+
+## Tagline
+Hi, I'm Vishal. I build products that grow your business.
+I turn your idea into a fast, reliable product — web apps, online stores, real-time platforms and AI agents that save your team hours every week.
+
+## Highlights
+- 3+ years shipping production software
+- 9 products built end-to-end
+- Real-time systems with Kafka & Redis
+- AI Agents and automation
+
+## Services
+### MVPs & SaaS products
+From idea to a launched product. Product scoping, web app + API, auth, billing, dashboards.
+
+### E-commerce stores
+Storefront, payments & orders, admin & inventory. WhatsApp or online payments.
+
+### Real-time & mobility apps
+Live tracking, booking, chat and notifications on Kafka and Redis.
+
+### AI agents & automation
+Custom AI agents, workflow automation, CRM & API integrations.
+
+### Backend & API engineering
+NestJS and Node.js APIs, REST & gRPC, microservices, performance tuning.
+
+### Rescue & scale
+Code audit, bug fixing, speed & security for existing apps.
+
+## Projects shipped
+1. Hashium (Web3, Live) — Crypto wallet dashboard for holdings, performance and on-chain assets. Web3, React, Dashboards.
+2. Incoming Class (EdTech, Live) — Community platform for students to find classmates before campus. Next.js, Social, EdTech.
+3. Arihant Suits & Sarees (E-commerce) — Ethnic-wear storefront with WhatsApp ordering, coupons, returns, admin panel. Next.js, NestJS.
+4. UpDown Trip (Mobility) — Cab-sharing with live matching, booking, payments, tracking. NestJS, Kafka, Redis.
+5. Safiride (Mobility) — On-demand electric bike rides with booking, driver allocation, payments. NestJS, Kafka, Redis.
+6. Haulermates (Social/Location) — Social network for truck drivers with rest areas and live location. Kafka, Redis, Geo.
+7. Fully Automatic Ecom Shop — MERN e-commerce with payments, search, recommendations.
+8. Abanonya Dating App — Matching and instant messaging. Node.js, Next.js.
+9. Quick Support (SaaS) — Multi-profile management with auth and RBAC.
+
+## Process
+1. Free discovery call
+2. Clear plan & quote (fixed price or milestones)
+3. Build with weekly demos
+4. Launch & support with handover and documentation
+
+## Why clients work with Vishal
+- One person, full stack
+- Built for real users (live products)
+- Direct communication (call, email, WhatsApp)
+- Client owns everything (repo, servers, data)
+
+## AI Dominate
+AI Dominate helps businesses become AI-first with a full generative AI agent workforce (CEO, CTO, Engineering, Marketing, Sales, Support agents) wired into real APIs, databases, CRMs and tools.
+
+## About
+Vishal Jain is a Senior Software Engineer at Techvirtue building NestJS APIs, React frontends, and real-time infrastructure with Kafka and Redis. He also designs AI agent systems for engineering, growth, and operations.
+Motto: Ship fast. Scale smart. Never stop learning.
+
+## Experience
+### Aurasoft Digitech Pvt. Ltd. — Intern · Full Stack Developer
+September 2023 – May 2024 · On-site
+- Built responsive web apps
+- Polished interactive UI
+- Shipped production code in a client team
+
+### Aurasoft Digitech Pvt. Ltd. — Full Stack Developer
+June 2024 – July 2025 · On-site
+- Owned NestJS REST APIs end-to-end
+- Built real-time ride/location features with Kafka and Redis
+- Improved performance and security
+
+### Techvirtue Pvt. Ltd. — Senior Software Engineer
+July 2025 – Present · On-site
+- Lead backend NestJS services and frontend integrations
+- Design systems for performance, security and clean data models
+- Build AI-powered automation and agent workflows
+
+## Skills
+Languages: Java, JavaScript, TypeScript, HTML, CSS
+Frontend: React.js, Next.js, AngularJs, Vue.js, Tailwind CSS, Bootstrap, Material-UI
+Backend: Node.js, Express.js, NestJS, Java Spring Boot
+Databases: MongoDB, MySQL, PostgreSQL
+Messaging: Kafka, Redis
+API & Architecture: RESTful APIs, gRPC, Microservices
+AI & Automation: AI Agents, LLMs, Agentic AI, OpenCLAW, AI Tools
+Cloud & DevOps: Git, GitHub, Postman, VS Code, AWS, Render, Vercel
+
+## Education
+University Institute of Technology Barkatullah, Bhopal
+B.Tech, Computer Science and Engineering
+October 2020 – June 2024
+CGPA: 8.3
+
+## FAQ
+Q: How long does a project take?
+A: A focused MVP or online store usually takes 3–8 weeks depending on scope. You get a clear timeline in the plan before we start.
+
+Q: How do you price projects?
+A: Fixed price for well-defined scopes, or milestone-based for larger builds. You only pay for what is agreed in writing.
+
+Q: Can you work on my existing app?
+A: Yes — audits, bug fixes, performance, security, and feature work on existing codebases are available (Rescue & scale service).
+
+Q: Do you provide support after launch?
+A: Yes — deployment, handover, documentation, and post-launch support so you are never left on your own.
+
+Q: Do you work with international clients?
+A: Yes — based in Indore, India and works with clients remotely worldwide.
+
+## Contact
+Email: princeprofessional3@gmail.com
+Phone / WhatsApp: +91-9993746976
+Location: Indore, Madhya Pradesh 452010
+Portfolio: https://portfolio-vishal-pi.vercel.app/
+LinkedIn and GitHub linked from the portfolio site.
+Book a free 30-minute discovery call via the portfolio contact section.

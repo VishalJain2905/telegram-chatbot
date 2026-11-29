@@ -1,0 +1,14 @@
+[
+  {
+    "question": "What is your shipping policy?",
+    "answer": "Orders over $50 ship free within 3-5 business days. Express shipping is available at checkout."
+  },
+  {
+    "question": "How can I reset my account password?",
+    "answer": "Use the Forgot Password link on the login page. A reset email will arrive within a few minutes."
+  },
+  {
+    "question": "Where can I find product documentation?",
+    "answer": "Documentation is available at https://docs.example.com and can also be queried through this chatbot."
+  }
+]
