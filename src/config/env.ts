@@ -28,6 +28,8 @@ const envSchema = z.object({
 
   MONGODB_URI: z.string().default('mongodb://localhost:27017/telegram_chatbot'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
+  UPSTASH_REDIS_REST_URL: z.string().optional().default(''),
+  UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(''),
 
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),
