@@ -15,35 +15,51 @@ export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
-  app.use(helmet());
+  // Allow cross-origin browser clients (Vercel admin → Render API)
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    })
+  );
   app.use(
     cors({
       origin: (origin, callback) => {
+        // Non-browser clients (curl, Telegram, server-to-server)
         if (!origin) {
           callback(null, true);
           return;
         }
         const allowList = new Set([
           env.FRONTEND_URL,
+          'https://telegram-chatbot-admin.vercel.app',
           'http://localhost:5173',
           'http://127.0.0.1:5173',
-        ]);
+        ].filter(Boolean));
         if (allowList.has(origin)) {
           callback(null, true);
           return;
         }
         try {
-          const host = new URL(origin).host;
-          if (host.endsWith('.onrender.com') || host.endsWith('.vercel.app')) {
+          const host = new URL(origin).hostname;
+          if (
+            host.endsWith('.vercel.app') ||
+            host.endsWith('.onrender.com') ||
+            host === 'localhost' ||
+            host === '127.0.0.1'
+          ) {
             callback(null, true);
             return;
           }
         } catch {
           /* ignore */
         }
-        callback(new Error(`CORS blocked for origin: ${origin}`));
+        // Don't throw — throwing surfaces as opaque "Failed to fetch" in browsers
+        callback(null, false);
       },
       credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
     })
   );
   app.use(express.json({ limit: '2mb' }));
