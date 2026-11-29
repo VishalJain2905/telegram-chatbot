@@ -37,7 +37,14 @@ router.post('/setup-webhook', requireAuth, requireRole('SUPER_ADMIN', 'ADMIN'), 
       res.status(400).json({ error: 'TELEGRAM_BOT_TOKEN not configured' });
       return;
     }
-    const url = `${env.APP_URL}${env.TELEGRAM_WEBHOOK_PATH}`;
+    const publicBase = [env.APP_URL, process.env.RENDER_EXTERNAL_URL]
+      .map((u) => (u || '').replace(/\/$/, ''))
+      .find((u) => u && !u.includes('localhost'));
+    if (!publicBase) {
+      res.status(400).json({ error: 'APP_URL (or RENDER_EXTERNAL_URL) not configured' });
+      return;
+    }
+    const url = `${publicBase}${env.TELEGRAM_WEBHOOK_PATH}`;
     const result = await setWebhook(url, env.TELEGRAM_WEBHOOK_SECRET);
     res.json({ success: true, url, result });
   } catch (error) {

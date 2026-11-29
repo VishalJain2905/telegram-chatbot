@@ -29,9 +29,14 @@ async function bootstrap() {
     logger.info(`API listening on port ${port}`, { redis: redisAvailable });
   });
 
-  if (isTelegramConfigured() && env.APP_URL && !env.APP_URL.includes('localhost')) {
+  // Prefer APP_URL; on Render fall back to RENDER_EXTERNAL_URL so webhooks still register
+  const publicBase = [env.APP_URL, process.env.RENDER_EXTERNAL_URL]
+    .map((u) => (u || '').replace(/\/$/, ''))
+    .find((u) => u && !u.includes('localhost'));
+
+  if (isTelegramConfigured() && publicBase) {
     try {
-      const url = `${env.APP_URL.replace(/\/$/, '')}${env.TELEGRAM_WEBHOOK_PATH}`;
+      const url = `${publicBase}${env.TELEGRAM_WEBHOOK_PATH}`;
       await setWebhook(url, env.TELEGRAM_WEBHOOK_SECRET);
       logger.info('Telegram webhook configured', { url });
 
