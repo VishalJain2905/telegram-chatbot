@@ -1,28 +1,32 @@
 import { createApp } from './app';
 import { env, telegramAdminIds } from './config/env';
 import { connectMongo } from './config/database';
-import { connectRedis } from './config/redis';
+import { connectRedis, redisAvailable } from './config/redis';
 import { logger } from './utils/logger';
 import { ensureCollection } from './services/ai/vectors';
 import { isTelegramConfigured, setWebhook, sendMessage } from './services/telegram/client';
 import { seedDefaults } from './seed';
 import { KnowledgeChunk, KnowledgeDocument } from './models';
 import { startInlineWorkers } from './workers/startWorkers';
+import { initQueues } from './services/jobs/queues';
 
 async function bootstrap() {
   await connectMongo();
   await connectRedis();
+  initQueues();
   await seedDefaults();
   await ensureCollection();
 
-  if (process.env.RUN_WORKERS === 'true') {
+  if (process.env.RUN_WORKERS === 'true' && redisAvailable) {
     startInlineWorkers();
+  } else if (process.env.RUN_WORKERS === 'true' && !redisAvailable) {
+    logger.warn('RUN_WORKERS=true but Redis is down — using inline job processing');
   }
 
   const app = createApp();
   const port = env.PORT;
   app.listen(port, '0.0.0.0', () => {
-    logger.info(`API listening on port ${port}`);
+    logger.info(`API listening on port ${port}`, { redis: redisAvailable });
   });
 
   if (isTelegramConfigured() && env.APP_URL && !env.APP_URL.includes('localhost')) {

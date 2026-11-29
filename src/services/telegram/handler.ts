@@ -7,7 +7,7 @@ import {
   WebhookEvent,
 } from '../../models';
 import { env, telegramAdminIds } from '../../config/env';
-import { redis } from '../../config/redis';
+import { redis, redisAvailable } from '../../config/redis';
 import { logger } from '../../utils/logger';
 import { normalizeQuestion } from '../../utils/text';
 import { generateRagAnswer } from '../rag/rag';
@@ -59,12 +59,63 @@ interface TelegramUpdate {
 
 const LEARN_STATE_PREFIX = 'telegram:learn:';
 const RATE_PREFIX = 'telegram:rate:';
+const memoryStore = new Map<string, { value: string; expiresAt: number }>();
+const memoryCounters = new Map<string, { count: number; expiresAt: number }>();
+
+function memoryGet(key: string): string | null {
+  const row = memoryStore.get(key);
+  if (!row) return null;
+  if (Date.now() > row.expiresAt) {
+    memoryStore.delete(key);
+    return null;
+  }
+  return row.value;
+}
+
+function memorySet(key: string, value: string, ttlSeconds: number): void {
+  memoryStore.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+}
+
+function memoryDel(key: string): void {
+  memoryStore.delete(key);
+}
 
 async function checkRateLimit(telegramId: string): Promise<boolean> {
   const key = `${RATE_PREFIX}${telegramId}`;
+  if (!redisAvailable) {
+    const now = Date.now();
+    const row = memoryCounters.get(key);
+    if (!row || now > row.expiresAt) {
+      memoryCounters.set(key, { count: 1, expiresAt: now + 60_000 });
+      return true;
+    }
+    row.count += 1;
+    return row.count <= env.TELEGRAM_RATE_LIMIT_PER_USER;
+  }
   const count = await redis.incr(key);
   if (count === 1) await redis.expire(key, 60);
   return count <= env.TELEGRAM_RATE_LIMIT_PER_USER;
+}
+
+async function kvGet(key: string): Promise<string | null> {
+  if (!redisAvailable) return memoryGet(key);
+  return redis.get(key);
+}
+
+async function kvSet(key: string, value: string, ttlSeconds: number): Promise<void> {
+  if (!redisAvailable) {
+    memorySet(key, value, ttlSeconds);
+    return;
+  }
+  await redis.set(key, value, 'EX', ttlSeconds);
+}
+
+async function kvDel(key: string): Promise<void> {
+  if (!redisAvailable) {
+    memoryDel(key);
+    return;
+  }
+  await redis.del(key);
 }
 
 async function markUpdateProcessed(updateId: number): Promise<boolean> {
@@ -130,14 +181,14 @@ async function handleLearnFlow(
   message: TelegramMessage
 ): Promise<boolean> {
   const stateKey = `${LEARN_STATE_PREFIX}${user.telegramId}`;
-  const state = await redis.get(stateKey);
+  const state = await kvGet(stateKey);
 
   if (message.text?.trim() === '/learn') {
     if (!isAdmin(user.telegramId)) {
       await sendMessage(chatId, 'Only authorized administrators can add knowledge.');
       return true;
     }
-    await redis.set(stateKey, 'awaiting', 'EX', 600);
+    await kvSet(stateKey, 'awaiting', 600);
     await sendMessage(
       chatId,
       'Please upload your document or send the information you want to add.\nSupported: PDF, DOCX, TXT, MD, CSV, XLSX, or plain text.\nSend /cancel to abort.'
@@ -146,7 +197,7 @@ async function handleLearnFlow(
   }
 
   if (message.text?.trim() === '/cancel' && state) {
-    await redis.del(stateKey);
+    await kvDel(stateKey);
     await sendMessage(chatId, 'Knowledge submission cancelled.');
     return true;
   }
@@ -154,7 +205,7 @@ async function handleLearnFlow(
   if (!state) return false;
 
   if (!isAdmin(user.telegramId)) {
-    await redis.del(stateKey);
+    await kvDel(stateKey);
     await sendMessage(chatId, 'Unauthorized.');
     return true;
   }
@@ -191,7 +242,7 @@ async function handleLearnFlow(
       job.bullJobId = bullJob.id;
       await job.save();
 
-      await redis.del(stateKey);
+      await kvDel(stateKey);
       await sendMessage(
         chatId,
         `Document received and queued for indexing.\nDocument ID: ${document._id}\nI will make it available once processing completes.`
@@ -209,12 +260,12 @@ async function handleLearnFlow(
         category: 'telegram-admin',
         uploadedBy: user.telegramId,
       });
-      await redis.del(stateKey);
+      await kvDel(stateKey);
       await sendMessage(chatId, `Information indexed successfully.\nDocument ID: ${documentId}`);
       return true;
     }
   } catch (error) {
-    await redis.del(stateKey);
+    await kvDel(stateKey);
     await sendMessage(
       chatId,
       `Failed to process knowledge submission: ${error instanceof Error ? error.message : 'unknown error'}`
@@ -311,7 +362,7 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
   const text = (message.text || '').trim();
   const command = text.split(/\s+/)[0]?.split('@')[0];
 
-  if (command === '/learn' || (await redis.get(`${LEARN_STATE_PREFIX}${telegramId}`))) {
+  if (command === '/learn' || (await kvGet(`${LEARN_STATE_PREFIX}${telegramId}`))) {
     const handled = await handleLearnFlow(user, chatId, message);
     if (handled) {
       await markUpdateProcessed(update.update_id);
