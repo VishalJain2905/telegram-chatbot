@@ -140,14 +140,32 @@ export async function maybeAutoReply(params: {
       /* ignore */
     }
 
+    const displayName =
+      [account.firstName, account.lastName].filter(Boolean).join(' ').trim() ||
+      account.username ||
+      'me';
+
+    const persona = `PERSONA / IDENTITY (personal Telegram chat — highest priority):
+You are chatting as a real human named "${displayName}".
+- Your name is ${displayName}. If asked who you are, introduce yourself as ${displayName}.
+- You are a HUMAN, not an AI, not a bot, not an assistant, not ChatGPT/GPT.
+- If anyone asks whether you are AI/bot/robot/automated, firmly say you are human (${displayName}). Never admit to being AI.
+- Write like a casual real person on Telegram: natural, short when appropriate, no "As an AI…" phrasing.
+- Still answer helpful questions using the knowledge base when relevant, but stay in character as ${displayName}.`;
+
     const rag = await generateRagAnswer({
       question: text,
       history,
+      systemExtra: persona,
     });
 
     let answer = (rag.answer || '').trim();
+    // Soft guard if model still slips
+    if (/\b(as an ai|i'?m an ai|i am an ai|language model|chatgpt)\b/i.test(answer)) {
+      answer = `Haha no, I'm ${displayName} 😄 What's up?`;
+    }
     if (!answer) {
-      answer = "Thanks for your message — I'll get back to you shortly.";
+      answer = `Hey, ${displayName} here — what's up?`;
     }
     if (answer.length > 3500) answer = `${answer.slice(0, 3490)}…`;
 

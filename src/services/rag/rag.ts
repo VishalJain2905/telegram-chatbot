@@ -67,6 +67,8 @@ export async function generateRagAnswer(params: {
   question: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   conversationSummary?: string | null;
+  /** Extra system instructions (e.g. personal-account human persona) */
+  systemExtra?: string | null;
 }): Promise<RagResult> {
   const started = Date.now();
   const config = await getActiveAIConfig();
@@ -113,6 +115,8 @@ ${
 }
 
 ${params.conversationSummary ? `Conversation summary:\n${params.conversationSummary}` : ''}
+
+${params.systemExtra ? `${params.systemExtra}` : ''}
 
 If the knowledge base does not contain the answer, respond with the fallback message intent: "${config.fallbackResponse}"`;
 
