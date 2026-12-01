@@ -4,6 +4,11 @@ import {
   isUsefulMessage,
   sanitizePersonalMessage,
 } from '../src/services/personalTelegram/sanitize';
+import {
+  normalizeApiHash,
+  normalizeApiId,
+  normalizePhone,
+} from '../src/services/personalTelegram/auth';
 
 describe('personal telegram sanitize', () => {
   it('redacts emails, phones, and secrets', () => {
@@ -22,6 +27,15 @@ describe('personal telegram sanitize', () => {
     expect(isUsefulMessage('ok')).toBe(false);
     expect(isUsefulMessage('thanks')).toBe(false);
     expect(isUsefulMessage('We discussed the deployment plan for Render')).toBe(true);
+  });
+
+  it('strips env-style prefixes and normalizes phone', () => {
+    expect(normalizeApiHash('TELEGRAM_API_HASH=e528ccde056fffba2b8823bd693f8e03')).toBe(
+      'e528ccde056fffba2b8823bd693f8e03'
+    );
+    expect(normalizeApiId('TELEGRAM_API_ID=25421290')).toBe(25421290);
+    expect(normalizePhone('9993746976')).toBe('+919993746976');
+    expect(normalizePhone('+919993746976')).toBe('+919993746976');
   });
 
   it('formats knowledge text with timestamps', () => {

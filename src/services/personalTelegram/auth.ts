@@ -9,12 +9,45 @@ import {
 } from '../../models';
 import { encrypt, decrypt } from '../../utils/crypto';
 import { logger } from '../../utils/logger';
+import { AppError } from '../../utils/errors';
 import {
   createClient,
   disconnectClient,
   registerClient,
   saveSession,
 } from './clientManager';
+
+/** Strip accidental `KEY=` prefixes pasted from .env files. */
+export function normalizeApiHash(raw: string): string {
+  let v = (raw || '').trim().replace(/^["']|["']$/g, '');
+  v = v.replace(/^TELEGRAM_API_HASH\s*=\s*/i, '').trim();
+  return v;
+}
+
+export function normalizeApiId(raw: string | number): number {
+  let v = String(raw ?? '').trim().replace(/^["']|["']$/g, '');
+  v = v.replace(/^TELEGRAM_API_ID\s*=\s*/i, '').trim();
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new AppError(400, 'Invalid API ID — paste only the number from my.telegram.org');
+  }
+  return n;
+}
+
+/** Normalize phone to E.164-ish form Telegram expects. */
+export function normalizePhone(raw: string): string {
+  let phone = (raw || '').trim().replace(/[\s()-]/g, '');
+  if (!phone) throw new AppError(400, 'Phone number is required');
+  if (!phone.startsWith('+')) {
+    // Common India case: 10-digit mobile without country code
+    if (/^[6-9]\d{9}$/.test(phone)) phone = `+91${phone}`;
+    else phone = `+${phone.replace(/^\+/, '')}`;
+  }
+  if (!/^\+\d{8,15}$/.test(phone)) {
+    throw new AppError(400, 'Phone must be international format, e.g. +919993746976');
+  }
+  return phone;
+}
 
 function publicAccount(doc: InstanceType<typeof PersonalTelegramAccount>) {
   return {
@@ -49,11 +82,14 @@ export async function startLogin(params: {
   apiHash: string;
   phone: string;
 }) {
-  const phone = params.phone.trim();
-  const apiId = Number(params.apiId);
-  const apiHash = params.apiHash.trim();
-  if (!apiId || !apiHash || !phone) {
-    throw new Error('apiId, apiHash, and phone are required');
+  const phone = normalizePhone(params.phone);
+  const apiId = normalizeApiId(params.apiId);
+  const apiHash = normalizeApiHash(params.apiHash);
+  if (!apiHash || apiHash.length < 16) {
+    throw new AppError(
+      400,
+      'Invalid API Hash — paste only the hash value (not TELEGRAM_API_HASH=...)'
+    );
   }
 
   // Tear down any previous pending/connected account for this admin
@@ -62,19 +98,47 @@ export async function startLogin(params: {
     await disconnectClient(String(existing._id));
   }
 
-  const client = await createClient({ apiId, apiHash });
-  const sent = await client.invoke(
-    new Api.auth.SendCode({
-      phoneNumber: phone,
-      apiId,
-      apiHash,
-      settings: new Api.CodeSettings({}),
-    })
-  );
+  let client;
+  try {
+    client = await createClient({ apiId, apiHash });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.warn('Personal Telegram client connect failed', { error: msg });
+    throw new AppError(400, 'Could not connect to Telegram with these API credentials');
+  }
+
+  let sent;
+  try {
+    sent = await client.invoke(
+      new Api.auth.SendCode({
+        phoneNumber: phone,
+        apiId,
+        apiHash,
+        settings: new Api.CodeSettings({}),
+      })
+    );
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    const errCode =
+      error && typeof error === 'object' && 'errorMessage' in error
+        ? String((error as { errorMessage?: string }).errorMessage || '')
+        : '';
+    logger.warn('Personal Telegram SendCode failed', { error: msg, errCode });
+    if (msg.includes('API_ID_INVALID') || errCode.includes('API_ID_INVALID')) {
+      throw new AppError(
+        400,
+        'API_ID_INVALID — check api_id/api_hash from my.telegram.org (paste hash only, no TELEGRAM_API_HASH=)'
+      );
+    }
+    if (msg.includes('PHONE_NUMBER_INVALID') || errCode.includes('PHONE_NUMBER_INVALID')) {
+      throw new AppError(400, 'Invalid phone number — use international format like +919993746976');
+    }
+    throw new AppError(400, 'Failed to request OTP from Telegram');
+  }
 
   const phoneCodeHash =
     'phoneCodeHash' in sent ? String((sent as { phoneCodeHash: string }).phoneCodeHash) : '';
-  if (!phoneCodeHash) throw new Error('Failed to start Telegram login');
+  if (!phoneCodeHash) throw new AppError(400, 'Failed to start Telegram login');
 
   const account =
     existing ||
