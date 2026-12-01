@@ -98,6 +98,7 @@ export async function listDialogs(
       isSelected: c.isSelected,
       isExcluded: c.isExcluded,
       syncEnabled: c.syncEnabled,
+      autoReplyEnabled: c.autoReplyEnabled,
       importedMessageCount: c.importedMessageCount,
       lastSyncedMessageId: c.lastSyncedMessageId,
       knowledgeDocumentId: c.knowledgeDocumentId ? String(c.knowledgeDocumentId) : null,
@@ -115,6 +116,7 @@ export async function updateChatSettings(
     isSelected?: boolean;
     isExcluded?: boolean;
     syncEnabled?: boolean;
+    autoReplyEnabled?: boolean;
     reviewApproved?: boolean;
   }
 ) {
@@ -124,11 +126,13 @@ export async function updateChatSettings(
   if (typeof patch.isSelected === 'boolean') chat.isSelected = patch.isSelected;
   if (typeof patch.isExcluded === 'boolean') chat.isExcluded = patch.isExcluded;
   if (typeof patch.syncEnabled === 'boolean') chat.syncEnabled = patch.syncEnabled;
+  if (typeof patch.autoReplyEnabled === 'boolean') chat.autoReplyEnabled = patch.autoReplyEnabled;
   if (typeof patch.reviewApproved === 'boolean') chat.reviewApproved = patch.reviewApproved;
 
   if (chat.isExcluded) {
     chat.isSelected = false;
     chat.syncEnabled = false;
+    chat.autoReplyEnabled = false;
   }
 
   await chat.save();
@@ -137,6 +141,7 @@ export async function updateChatSettings(
     isSelected: chat.isSelected,
     isExcluded: chat.isExcluded,
     syncEnabled: chat.syncEnabled,
+    autoReplyEnabled: chat.autoReplyEnabled,
     reviewApproved: chat.reviewApproved,
   };
 }

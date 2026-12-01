@@ -392,6 +392,14 @@ const personalTelegramAccountSchema = new Schema(
     firstName: String,
     lastName: String,
     liveSyncEnabled: { type: Boolean, default: false },
+    /** When true, AI replies from this personal account to incoming chats */
+    autoReplyEnabled: { type: Boolean, default: false, index: true },
+    /** private = only DMs; selected = only chats with autoReplyEnabled; all = DMs+groups selected */
+    autoReplyScope: {
+      type: String,
+      enum: ['private', 'selected', 'all_incoming'],
+      default: 'private',
+    },
     lastSyncAt: Date,
     lastError: String,
     connectedAt: Date,
@@ -422,6 +430,8 @@ const personalTelegramChatSchema = new Schema(
     isSelected: { type: Boolean, default: false, index: true },
     isExcluded: { type: Boolean, default: false },
     syncEnabled: { type: Boolean, default: false },
+    /** Per-chat AI auto-reply (used when account scope is "selected") */
+    autoReplyEnabled: { type: Boolean, default: false, index: true },
     lastMessageId: { type: String, default: '' },
     lastSyncedMessageId: { type: String, default: '' },
     importedMessageCount: { type: Number, default: 0 },

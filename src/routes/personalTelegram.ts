@@ -29,7 +29,8 @@ import {
   indexChatToKnowledge,
   listIndexedChats,
 } from '../services/personalTelegram/knowledgeIndexer';
-import { startLiveSync, stopLiveSync } from '../services/personalTelegram/liveSync';
+import { startLiveSync, stopLiveSync, isListenerRunning } from '../services/personalTelegram/liveSync';
+import { setAutoReply } from '../services/personalTelegram/autoReply';
 import { PersonalTelegramAccount, PersonalTelegramImportHistory } from '../models';
 import { env } from '../config/env';
 
@@ -196,6 +197,7 @@ router.patch(
       isSelected: z.boolean().optional(),
       isExcluded: z.boolean().optional(),
       syncEnabled: z.boolean().optional(),
+      autoReplyEnabled: z.boolean().optional(),
       reviewApproved: z.boolean().optional(),
       accountId: z.string().optional(),
     })
@@ -323,6 +325,51 @@ router.post(
     try {
       const accountId = await resolveAccountId(req.admin!.sub, req.body?.accountId);
       res.json(await stopLiveSync(accountId));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.post(
+  '/auto-reply',
+  requireRole('SUPER_ADMIN', 'ADMIN'),
+  audit('personal_telegram.auto_reply', 'personal_telegram'),
+  validate(
+    z.object({
+      enabled: z.boolean(),
+      scope: z.enum(['private', 'selected', 'all_incoming']).optional(),
+      accountId: z.string().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const accountId = await resolveAccountId(req.admin!.sub, req.body.accountId);
+      const settings = await setAutoReply({
+        accountId,
+        enabled: req.body.enabled,
+        scope: req.body.scope,
+      });
+
+      if (req.body.enabled) {
+        const listener = await startLiveSync(accountId);
+        res.json({
+          ...settings,
+          listenerRunning: true,
+          listener,
+          message:
+            'AI auto-reply ON. Incoming personal chats get RAG answers from this account (scope: ' +
+            (settings.autoReplyScope || 'private') +
+            ').',
+        });
+        return;
+      }
+
+      res.json({
+        ...settings,
+        listenerRunning: isListenerRunning(accountId),
+        message: 'AI auto-reply OFF (listener may still run for knowledge sync).',
+      });
     } catch (error) {
       next(error);
     }

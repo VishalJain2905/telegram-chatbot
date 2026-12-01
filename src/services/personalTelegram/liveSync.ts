@@ -1,5 +1,4 @@
 import { NewMessage, NewMessageEvent } from 'telegram/events';
-import { Api } from 'telegram';
 import { Types } from 'mongoose';
 import {
   PersonalTelegramAccount,
@@ -9,12 +8,22 @@ import {
 } from '../../models';
 import { sha256 } from '../../utils/crypto';
 import { logger } from '../../utils/logger';
-import { getOrRestoreClient, disconnectClient } from './clientManager';
+import { getOrRestoreClient } from './clientManager';
 import { sanitizePersonalMessage } from './sanitize';
 import { indexChatToKnowledge } from './knowledgeIndexer';
+import { maybeAutoReply } from './autoReply';
 
 const handlers = new Map<string, { stop: () => void }>();
 
+export function isListenerRunning(accountId: string): boolean {
+  return handlers.has(accountId);
+}
+
+/**
+ * Start MTProto listener on the personal account.
+ * - AI auto-reply for incoming chats when account.autoReplyEnabled
+ * - Optional knowledge sync when chat.syncEnabled
+ */
 export async function startLiveSync(accountId: string) {
   const account = await PersonalTelegramAccount.findById(accountId);
   if (!account || account.authStatus !== 'CONNECTED') {
@@ -22,7 +31,11 @@ export async function startLiveSync(accountId: string) {
   }
 
   if (handlers.has(accountId)) {
-    return { running: true, message: 'Live sync already running' };
+    return {
+      running: true,
+      autoReplyEnabled: !!account.autoReplyEnabled,
+      message: 'Listener already running',
+    };
   }
 
   const client = await getOrRestoreClient(accountId);
@@ -32,13 +45,23 @@ export async function startLiveSync(accountId: string) {
     kind: 'LIVE_SYNC',
     status: 'RUNNING',
     startedAt: new Date(),
-    logs: ['Live sync started'],
+    logs: [
+      account.autoReplyEnabled
+        ? 'Listener started (AI auto-reply ON)'
+        : 'Listener started (AI auto-reply OFF — enable from admin)',
+    ],
   });
 
   const handler = async (event: NewMessageEvent) => {
     try {
       const message = event.message;
       if (!message || !message.id) return;
+
+      // 1) AI auto-reply from personal account (incoming only)
+      await maybeAutoReply({ accountId, client, event });
+
+      // 2) Knowledge sync path (selected chats only)
+      if (message.out) return;
       const chatIdNum = message.chatId;
       if (chatIdNum === undefined || chatIdNum === null) return;
 
@@ -74,7 +97,9 @@ export async function startLiveSync(accountId: string) {
             text,
             sanitizedText: sanitized,
             hasMedia: !!message.media,
-            mediaType: message.media ? (message.media as { className?: string }).className : undefined,
+            mediaType: message.media
+              ? (message.media as { className?: string }).className
+              : undefined,
             messageDate: new Date((message.date || 0) * 1000),
             isEdited: false,
             isDeleted: false,
@@ -89,18 +114,23 @@ export async function startLiveSync(accountId: string) {
       await chat.save();
 
       if (chat.reviewApproved && chat.knowledgeDocumentId) {
-        // Re-index approved chats incrementally (best-effort)
         void indexChatToKnowledge(String(chat._id), { force: true }).catch(() => undefined);
       }
 
       await PersonalTelegramAccount.findByIdAndUpdate(accountId, { lastSyncAt: new Date() });
       await PersonalTelegramSyncJob.findByIdAndUpdate(job._id, {
         $inc: { processedItems: 1, successCount: 1 },
-        $set: { progress: 0 },
-        $push: { logs: { $each: [`${new Date().toISOString()} synced msg ${telegramMessageId} @ ${chat.title}`], $slice: -200 } },
+        $push: {
+          logs: {
+            $each: [
+              `${new Date().toISOString()} synced msg ${telegramMessageId} @ ${chat.title}`,
+            ],
+            $slice: -200,
+          },
+        },
       });
     } catch (error) {
-      logger.warn('Live sync message handling failed', {
+      logger.warn('Personal Telegram listener error', {
         accountId,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -121,8 +151,15 @@ export async function startLiveSync(accountId: string) {
   account.liveSyncEnabled = true;
   await account.save();
 
-  logger.info('Personal Telegram live sync started', { accountId });
-  return { running: true, jobId: String(job._id) };
+  logger.info('Personal Telegram listener started', {
+    accountId,
+    autoReplyEnabled: account.autoReplyEnabled,
+  });
+  return {
+    running: true,
+    jobId: String(job._id),
+    autoReplyEnabled: !!account.autoReplyEnabled,
+  };
 }
 
 export async function stopLiveSync(accountId: string) {
@@ -132,58 +169,34 @@ export async function stopLiveSync(accountId: string) {
     handlers.delete(accountId);
   }
 
-  await PersonalTelegramAccount.findByIdAndUpdate(accountId, { liveSyncEnabled: false });
+  await PersonalTelegramAccount.findByIdAndUpdate(accountId, {
+    liveSyncEnabled: false,
+    autoReplyEnabled: false,
+  });
   await PersonalTelegramSyncJob.updateMany(
     { accountId, kind: 'LIVE_SYNC', status: 'RUNNING' },
     {
       $set: { status: 'CANCELLED', completedAt: new Date() },
-      $push: { logs: `${new Date().toISOString()} Live sync stopped` },
+      $push: { logs: `${new Date().toISOString()} Listener stopped` },
     }
   );
 
-  return { running: false };
+  return { running: false, autoReplyEnabled: false };
 }
 
 export async function restoreLiveSyncOnBoot() {
   const accounts = await PersonalTelegramAccount.find({
     authStatus: 'CONNECTED',
-    liveSyncEnabled: true,
+    $or: [{ liveSyncEnabled: true }, { autoReplyEnabled: true }],
   });
   for (const account of accounts) {
     try {
       await startLiveSync(String(account._id));
     } catch (error) {
-      logger.warn('Failed to restore personal Telegram live sync', {
+      logger.warn('Failed to restore personal Telegram listener', {
         accountId: String(account._id),
         error: error instanceof Error ? error.message : String(error),
       });
     }
   }
-}
-
-export async function handleEditedOrDeleted(
-  accountId: string,
-  opts: { telegramChatId: string; telegramMessageId: string; deleted?: boolean; newText?: string }
-) {
-  const chat = await PersonalTelegramChat.findOne({ accountId, telegramChatId: opts.telegramChatId });
-  if (!chat) return;
-  const msg = await PersonalTelegramMessage.findOne({
-    chatId: chat._id,
-    telegramMessageId: opts.telegramMessageId,
-  });
-  if (!msg) return;
-
-  if (opts.deleted) {
-    msg.isDeleted = true;
-    await msg.save();
-    return;
-  }
-  if (typeof opts.newText === 'string') {
-    msg.text = opts.newText;
-    msg.sanitizedText = sanitizePersonalMessage(opts.newText);
-    msg.isEdited = true;
-    await msg.save();
-  }
-  void Api;
-  void disconnectClient;
 }

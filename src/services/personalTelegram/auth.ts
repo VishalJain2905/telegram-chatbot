@@ -59,6 +59,8 @@ function publicAccount(doc: InstanceType<typeof PersonalTelegramAccount>) {
     firstName: doc.firstName || null,
     lastName: doc.lastName || null,
     liveSyncEnabled: !!doc.liveSyncEnabled,
+    autoReplyEnabled: !!doc.autoReplyEnabled,
+    autoReplyScope: doc.autoReplyScope || 'private',
     lastSyncAt: doc.lastSyncAt || null,
     connectedAt: doc.connectedAt || null,
     lastError: doc.lastError || null,
