@@ -19,6 +19,7 @@ import {
   updateChatSettings,
 } from '../services/personalTelegram/dialogs';
 import {
+  cancelJob,
   createImportJob,
   listJobs,
   pauseJob,
@@ -31,6 +32,8 @@ import {
 } from '../services/personalTelegram/knowledgeIndexer';
 import { startLiveSync, stopLiveSync, isListenerRunning } from '../services/personalTelegram/liveSync';
 import { setAutoReply } from '../services/personalTelegram/autoReply';
+import { previewChatMessages } from '../services/personalTelegram/preview';
+import { DEFAULT_STATEMENT, recordConsent, revokeConsent } from '../services/personalTelegram/consent';
 import { PersonalTelegramAccount, PersonalTelegramImportHistory } from '../models';
 import { env } from '../config/env';
 
@@ -181,12 +184,36 @@ router.get('/chats', requireRole('SUPER_ADMIN', 'ADMIN', 'VIEWER'), async (req, 
     const result = await listDialogs(accountId, {
       search: typeof req.query.search === 'string' ? req.query.search : undefined,
       selectedOnly: req.query.selectedOnly === 'true',
+      chatType: typeof req.query.chatType === 'string' ? req.query.chatType : undefined,
+      importedOnly: req.query.importedOnly === 'true',
+      notImportedOnly: req.query.notImportedOnly === 'true',
     });
     res.json(result);
   } catch (error) {
     next(error);
   }
 });
+
+router.get(
+  '/chats/:chatId/preview',
+  requireRole('SUPER_ADMIN', 'ADMIN', 'VIEWER'),
+  async (req, res, next) => {
+    try {
+      const accountId = await resolveAccountId(
+        req.admin!.sub,
+        typeof req.query.accountId === 'string' ? req.query.accountId : undefined
+      );
+      const result = await previewChatMessages({
+        accountId,
+        chatId: req.params.chatId,
+        limit: req.query.limit ? Number(req.query.limit) : 40,
+      });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 router.patch(
   '/chats/:chatId',
@@ -199,6 +226,7 @@ router.patch(
       syncEnabled: z.boolean().optional(),
       autoReplyEnabled: z.boolean().optional(),
       reviewApproved: z.boolean().optional(),
+      consentGranted: z.boolean().optional(),
       accountId: z.string().optional(),
     })
   ),
@@ -207,6 +235,53 @@ router.patch(
       const accountId = await resolveAccountId(req.admin!.sub, req.body.accountId);
       const result = await updateChatSettings(accountId, req.params.chatId, req.body);
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.post(
+  '/consent',
+  requireRole('SUPER_ADMIN', 'ADMIN'),
+  audit('personal_telegram.consent', 'personal_telegram'),
+  validate(
+    z.object({
+      chatIds: z.array(z.string()).min(1),
+      statement: z.string().optional(),
+      accountId: z.string().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const accountId = await resolveAccountId(req.admin!.sub, req.body.accountId);
+      const result = await recordConsent({
+        accountId,
+        adminUserId: req.admin!.sub,
+        chatIds: req.body.chatIds,
+        statement: req.body.statement,
+      });
+      res.json({ ...result, defaultStatement: DEFAULT_STATEMENT });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.post(
+  '/consent/revoke',
+  requireRole('SUPER_ADMIN', 'ADMIN'),
+  audit('personal_telegram.consent_revoke', 'personal_telegram'),
+  validate(
+    z.object({
+      chatIds: z.array(z.string()).min(1),
+      accountId: z.string().optional(),
+    })
+  ),
+  async (req, res, next) => {
+    try {
+      const accountId = await resolveAccountId(req.admin!.sub, req.body.accountId);
+      res.json(await revokeConsent({ accountId, chatIds: req.body.chatIds }));
     } catch (error) {
       next(error);
     }
@@ -246,17 +321,25 @@ router.post(
       dateFrom: z.string().optional(),
       dateTo: z.string().optional(),
       autoIndex: z.boolean().optional(),
+      consentAccepted: z.boolean().optional(),
     })
   ),
   async (req, res, next) => {
     try {
+      if (!req.body.consentAccepted) {
+        throw new AppError(
+          400,
+          'Confirm consent before starting AI knowledge processing'
+        );
+      }
       const accountId = await resolveAccountId(req.admin!.sub, req.body.accountId);
       const result = await createImportJob({
         accountId,
         chatIds: req.body.chatIds,
         dateFrom: req.body.dateFrom,
         dateTo: req.body.dateTo,
-        autoIndex: req.body.autoIndex,
+        autoIndex: req.body.autoIndex ?? true,
+        requireConsent: true,
       });
       res.status(202).json(result);
     } catch (error) {
@@ -297,6 +380,19 @@ router.post(
   async (req, res, next) => {
     try {
       res.json(await resumeJob(req.params.jobId));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.post(
+  '/jobs/:jobId/cancel',
+  requireRole('SUPER_ADMIN', 'ADMIN'),
+  audit('personal_telegram.cancel_job', 'personal_telegram_job'),
+  async (req, res, next) => {
+    try {
+      res.json(await cancelJob(req.params.jobId));
     } catch (error) {
       next(error);
     }

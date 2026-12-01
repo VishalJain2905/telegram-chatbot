@@ -26,6 +26,7 @@ export async function createImportJob(params: {
   dateFrom?: string;
   dateTo?: string;
   autoIndex?: boolean;
+  requireConsent?: boolean;
 }) {
   const account = await PersonalTelegramAccount.findById(params.accountId);
   if (!account || account.authStatus !== 'CONNECTED') {
@@ -49,6 +50,15 @@ export async function createImportJob(params: {
 
   if (!chats.length) throw new Error('No chats selected for import');
 
+  if (params.requireConsent !== false) {
+    const missing = chats.filter((c) => !c.consentGranted);
+    if (missing.length) {
+      throw new Error(
+        `Consent required for ${missing.length} chat(s). Grant consent before AI knowledge processing.`
+      );
+    }
+  }
+
   const job = await PersonalTelegramSyncJob.create({
     accountId: params.accountId,
     kind: 'HISTORICAL_IMPORT',
@@ -60,7 +70,8 @@ export async function createImportJob(params: {
     totalItems: chats.length,
     processedItems: 0,
     progress: 0,
-    logs: [`Queued import for ${chats.length} chat(s)`],
+    logs: [`Queued knowledge processing for ${chats.length} chat(s)`],
+    metadata: { requireConsent: params.requireConsent !== false },
   });
 
   // Run async — do not block HTTP
@@ -98,6 +109,19 @@ export async function resumeJob(jobId: string) {
   return { id: String(job._id), status: job.status };
 }
 
+export async function cancelJob(jobId: string) {
+  const job = await PersonalTelegramSyncJob.findById(jobId);
+  if (!job) throw new Error('Job not found');
+  if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(job.status)) {
+    throw new Error('Job already finished');
+  }
+  job.status = 'CANCELLED';
+  job.completedAt = new Date();
+  appendLog(job, 'Cancelled by admin');
+  await job.save();
+  return { id: String(job._id), status: job.status };
+}
+
 export async function listJobs(accountId: string) {
   const items = await PersonalTelegramSyncJob.find({ accountId })
     .sort({ createdAt: -1 })
@@ -129,7 +153,9 @@ async function waitIfPaused(jobId: string): Promise<boolean> {
   for (;;) {
     const job = await PersonalTelegramSyncJob.findById(jobId);
     if (!job) return false;
-    if (job.status === 'CANCELLED' || job.status === 'FAILED') return false;
+    if (job.status === 'CANCELLED' || job.status === 'FAILED' || job.status === 'COMPLETED') {
+      return false;
+    }
     if (job.status === 'PAUSED') {
       await new Promise((r) => setTimeout(r, 1500));
       continue;
@@ -138,6 +164,7 @@ async function waitIfPaused(jobId: string): Promise<boolean> {
       job.status = 'RUNNING';
       job.startedAt = job.startedAt || new Date();
       await job.save();
+      return true;
     }
     return job.status === 'RUNNING';
   }

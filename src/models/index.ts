@@ -442,12 +442,36 @@ const personalTelegramChatSchema = new Schema(
       default: 'PENDING',
     },
     reviewApproved: { type: Boolean, default: false },
+    consentGranted: { type: Boolean, default: false },
     lastImportedAt: Date,
+    lastActivityAt: Date,
+    lastMessagePreview: String,
+    unreadCount: { type: Number, default: 0 },
+    photoUrl: String,
     metadata: Schema.Types.Mixed,
   },
   { timestamps: true }
 );
 personalTelegramChatSchema.index({ accountId: 1, telegramChatId: 1 }, { unique: true });
+
+const personalTelegramConsentSchema = new Schema(
+  {
+    accountId: {
+      type: Schema.Types.ObjectId,
+      ref: 'PersonalTelegramAccount',
+      required: true,
+      index: true,
+    },
+    adminUserId: { type: Schema.Types.ObjectId, ref: 'AdminUser', index: true },
+    chatIds: [{ type: Schema.Types.ObjectId, ref: 'PersonalTelegramChat' }],
+    statement: { type: String, required: true },
+    granted: { type: Boolean, default: true },
+    grantedAt: { type: Date, default: Date.now },
+    revokedAt: Date,
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: { createdAt: true, updatedAt: false } }
+);
 
 const personalTelegramMessageSchema = new Schema(
   {
@@ -579,6 +603,7 @@ for (const schema of [
   personalTelegramMessageSchema,
   personalTelegramSyncJobSchema,
   personalTelegramImportHistorySchema,
+  personalTelegramConsentSchema,
 ]) {
   schema.set('toJSON', { transform: toJSONTransform });
   schema.set('toObject', { transform: toJSONTransform });
@@ -630,6 +655,9 @@ export const PersonalTelegramSyncJob =
 export const PersonalTelegramImportHistory =
   mongoose.models.PersonalTelegramImportHistory ||
   mongoose.model('PersonalTelegramImportHistory', personalTelegramImportHistorySchema);
+export const PersonalTelegramConsent =
+  mongoose.models.PersonalTelegramConsent ||
+  mongoose.model('PersonalTelegramConsent', personalTelegramConsentSchema);
 
 export function idOf(doc: { id?: string; _id?: Types.ObjectId | string }): string {
   return String(doc.id || doc._id);
