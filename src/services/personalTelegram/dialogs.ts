@@ -29,11 +29,15 @@ export async function refreshDialogs(accountId: string) {
     // Skip bots and self-only noise when possible
     if (entity instanceof Api.User && entity.bot) continue;
 
-    const telegramChatId = String(dialog.id);
+    // Users: positive id (DM). Channels/groups: dialog.id already negative / -100…
+    const telegramChatId =
+      entity instanceof Api.User ? String(entity.id) : String(dialog.id);
     const title =
       dialog.title ||
       (entity instanceof Api.User
-        ? [entity.firstName, entity.lastName].filter(Boolean).join(' ') || entity.username || telegramChatId
+        ? [entity.firstName, entity.lastName].filter(Boolean).join(' ') ||
+          entity.username ||
+          telegramChatId
         : telegramChatId);
 
     const accessHash =

@@ -8,16 +8,22 @@ import {
 } from '../../models';
 import { generateRagAnswer } from '../rag/rag';
 import { logger } from '../../utils/logger';
-import { env } from '../../config/env';
 
-const recentReplies = new Map<string, number>(); // chatKey -> last reply ts
-const RATE_MS = 2500;
+const recentReplies = new Map<string, number>();
+const RATE_MS = 1500;
+const inFlight = new Set<string>();
 
 function shouldRateLimit(key: string): boolean {
   const last = recentReplies.get(key) || 0;
   if (Date.now() - last < RATE_MS) return true;
   recentReplies.set(key, Date.now());
   return false;
+}
+
+function detectPrivate(event: NewMessageEvent, telegramChatId: string): boolean {
+  if (typeof event.isPrivate === 'boolean') return event.isPrivate;
+  // Private user peers are positive; groups/channels/supergroups are negative / -100…
+  return !telegramChatId.startsWith('-');
 }
 
 export async function maybeAutoReply(params: {
@@ -28,13 +34,10 @@ export async function maybeAutoReply(params: {
   const { accountId, client, event } = params;
   const message = event.message;
   if (!message?.id) return false;
-
-  // Never reply to our own outgoing messages
   if (message.out) return false;
 
   const text = (message.message || '').trim();
-  if (!text || text.length < 1) return false;
-  // Ignore very short noise / stickers-only already filtered by empty text
+  if (!text) return false;
 
   const account = await PersonalTelegramAccount.findById(accountId);
   if (!account || account.authStatus !== 'CONNECTED' || !account.autoReplyEnabled) {
@@ -42,58 +45,89 @@ export async function maybeAutoReply(params: {
   }
 
   const telegramChatId = String(message.chatId);
+  const isPrivate = detectPrivate(event, telegramChatId);
+  const scope = account.autoReplyScope || 'private';
+
   let chat = await PersonalTelegramChat.findOne({ accountId, telegramChatId });
 
-  // Auto-create PRIVATE chat row on first DM so replies work without manual sync
+  // Resolve a friendly title when possible
+  let title = chat?.title;
+  if (!title || title.startsWith('User ')) {
+    try {
+      const sender = await message.getSender();
+      if (sender && 'firstName' in sender) {
+        title =
+          [sender.firstName, (sender as { lastName?: string }).lastName]
+            .filter(Boolean)
+            .join(' ') ||
+          (sender as { username?: string }).username ||
+          title;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   if (!chat) {
-    const isPrivate = !telegramChatId.startsWith('-');
     chat = await PersonalTelegramChat.create({
       accountId,
       telegramChatId,
-      title: isPrivate ? `User ${telegramChatId}` : telegramChatId,
+      title: title || (isPrivate ? `User ${telegramChatId}` : telegramChatId),
       chatType: isPrivate ? 'PRIVATE' : 'UNKNOWN',
-      autoReplyEnabled: isPrivate,
+      autoReplyEnabled: true,
       isSelected: isPrivate,
     });
+  } else {
+    // Heal bad classifications from earlier sync
+    if (isPrivate && chat.chatType !== 'PRIVATE') {
+      chat.chatType = 'PRIVATE';
+    }
+    if (title && (!chat.title || chat.title.startsWith('User ') || /^-?\d+$/.test(chat.title))) {
+      chat.title = title;
+    }
+    await chat.save();
   }
 
   if (chat.isExcluded) return false;
 
-  const scope = account.autoReplyScope || 'private';
-  const isPrivate = chat.chatType === 'PRIVATE' || !telegramChatId.startsWith('-');
+  if (scope === 'private' && !isPrivate) {
+    logger.info('Auto-reply skipped (not private)', { accountId, telegramChatId, scope });
+    return false;
+  }
+  if (scope === 'selected' && !chat.autoReplyEnabled) {
+    logger.info('Auto-reply skipped (chat not selected)', { accountId, telegramChatId });
+    return false;
+  }
 
-  if (scope === 'private' && !isPrivate) return false;
-  if (scope === 'selected' && !chat.autoReplyEnabled) return false;
-  // all_incoming: allow unless excluded
-
+  const lockKey = `${accountId}:${telegramChatId}:${message.id}`;
+  if (inFlight.has(lockKey)) return false;
   const rateKey = `${accountId}:${telegramChatId}`;
   if (shouldRateLimit(rateKey)) return false;
-
-  // Load short history for context
-  const historyDocs = await PersonalTelegramMessage.find({
-    chatId: chat._id,
-    isDeleted: { $ne: true },
-  })
-    .sort({ messageDate: -1 })
-    .limit(8)
-    .lean();
-
-  const history = historyDocs
-    .reverse()
-    .map((m) => {
-      const mine =
-        account.telegramUserId && m.senderId && String(m.senderId) === String(account.telegramUserId);
-      return {
-        role: (mine ? 'assistant' : 'user') as 'user' | 'assistant',
-        content: (m.sanitizedText || m.text || '').slice(0, 1500),
-      };
-    })
-    .filter((m) => m.content.trim().length > 0);
-
-  history.push({ role: 'user', content: text.slice(0, 2000) });
+  inFlight.add(lockKey);
 
   try {
-    // Typing indicator (best-effort)
+    const historyDocs = await PersonalTelegramMessage.find({
+      chatId: chat._id,
+      isDeleted: { $ne: true },
+    })
+      .sort({ messageDate: -1 })
+      .limit(8)
+      .lean();
+
+    const history = historyDocs
+      .reverse()
+      .map((m) => {
+        const mine =
+          account.telegramUserId &&
+          m.senderId &&
+          String(m.senderId) === String(account.telegramUserId);
+        return {
+          role: (mine ? 'assistant' : 'user') as 'user' | 'assistant',
+          content: (m.sanitizedText || m.text || '').slice(0, 1500),
+        };
+      })
+      .filter((m) => m.content.trim().length > 0);
+
     try {
       const peer = await client.getInputEntity(message.peerId || message.chatId!);
       await client.invoke(
@@ -108,23 +142,22 @@ export async function maybeAutoReply(params: {
 
     const rag = await generateRagAnswer({
       question: text,
-      history: history.slice(0, -1),
+      history,
     });
 
     let answer = (rag.answer || '').trim();
     if (!answer) {
-      answer =
-        "Thanks for your message — I'll get back to you shortly.";
+      answer = "Thanks for your message — I'll get back to you shortly.";
     }
-    // Cap length for personal chat UX
     if (answer.length > 3500) answer = `${answer.slice(0, 3490)}…`;
 
-    await client.sendMessage(message.chatId!, {
+    // Prefer peer entity for reliable delivery across GramJS versions
+    const peer = message.peerId || message.chatId!;
+    await client.sendMessage(peer, {
       message: answer,
       replyTo: message.id,
     });
 
-    // Persist outbound reply for history (dedupe by synthetic id)
     const replyId = `out-${message.id}-${Date.now()}`;
     await PersonalTelegramMessage.updateOne(
       { chatId: chat._id, telegramMessageId: replyId },
@@ -148,14 +181,36 @@ export async function maybeAutoReply(params: {
       { upsert: true }
     );
 
+    // Also store inbound message for context next time
+    await PersonalTelegramMessage.updateOne(
+      { chatId: chat._id, telegramMessageId: String(message.id) },
+      {
+        $setOnInsert: {
+          accountId: chat.accountId,
+          chatId: chat._id,
+          telegramMessageId: String(message.id),
+          contentHash: `in:${telegramChatId}:${message.id}`,
+        },
+        $set: {
+          senderId: message.senderId ? String(message.senderId) : undefined,
+          text,
+          sanitizedText: text,
+          messageDate: new Date((message.date || 0) * 1000),
+          hasMedia: !!message.media,
+        },
+      },
+      { upsert: true }
+    );
+
     chat.lastMessageId = String(message.id);
+    chat.autoReplyEnabled = true;
     await chat.save();
 
     logger.info('Personal Telegram AI auto-reply sent', {
       accountId,
       telegramChatId,
+      title: chat.title,
       unanswered: rag.isUnanswered,
-      model: rag.model,
       latencyMs: rag.latencyMs,
     });
     return true;
@@ -166,6 +221,8 @@ export async function maybeAutoReply(params: {
       error: error instanceof Error ? error.message : String(error),
     });
     return false;
+  } finally {
+    inFlight.delete(lockKey);
   }
 }
 
@@ -179,10 +236,17 @@ export async function setAutoReply(params: {
   account.autoReplyEnabled = params.enabled;
   if (params.scope) account.autoReplyScope = params.scope;
   await account.save();
+
+  // UI clarity: mark all known private chats as auto-reply eligible
+  if (params.enabled && (params.scope || account.autoReplyScope) === 'private') {
+    await PersonalTelegramChat.updateMany(
+      { accountId: account._id, chatType: 'PRIVATE', isExcluded: { $ne: true } },
+      { $set: { autoReplyEnabled: true } }
+    );
+  }
+
   return {
     autoReplyEnabled: account.autoReplyEnabled,
     autoReplyScope: account.autoReplyScope,
   };
 }
-
-void env;
