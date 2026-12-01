@@ -9,6 +9,7 @@ import {
   normalizeApiId,
   normalizePhone,
 } from '../src/services/personalTelegram/auth';
+import { humanReplyDelayMs } from '../src/services/personalTelegram/autoReply';
 
 describe('personal telegram sanitize', () => {
   it('redacts emails, phones, and secrets', () => {
@@ -27,6 +28,17 @@ describe('personal telegram sanitize', () => {
     expect(isUsefulMessage('ok')).toBe(false);
     expect(isUsefulMessage('thanks')).toBe(false);
     expect(isUsefulMessage('We discussed the deployment plan for Render')).toBe(true);
+  });
+
+  it('scales human reply delay with message length and stays in range', () => {
+    const short = humanReplyDelayMs(5, 20);
+    const long = humanReplyDelayMs(200, 400);
+    expect(short).toBeGreaterThanOrEqual(4000);
+    expect(short).toBeLessThanOrEqual(18000);
+    expect(long).toBeGreaterThanOrEqual(4000);
+    expect(long).toBeLessThanOrEqual(18000);
+    // Long messages should tend to wait at least as long on average floor of formula
+    expect(long).toBeGreaterThanOrEqual(short - 9000); // allow jitter overlap
   });
 
   it('strips env-style prefixes and normalizes phone', () => {

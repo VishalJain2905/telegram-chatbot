@@ -20,6 +20,49 @@ function shouldRateLimit(key: string): boolean {
   return false;
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Human-like delay: scales with message + reply length, plus random jitter
+ * so replies land around ~4–18s (not a fixed bot timing).
+ */
+export function humanReplyDelayMs(inputLen: number, outputLen: number): number {
+  // ~reading time for incoming + typing time for outgoing
+  const readMs = 800 + Math.min(inputLen, 280) * 18; // up to ~5.8s
+  const typeMs = 1200 + Math.min(outputLen, 500) * 22; // up to ~12s
+  const jitter = 1500 + Math.floor(Math.random() * 7000); // 1.5–8.5s random
+  const total = readMs + typeMs + jitter;
+  return Math.max(4000, Math.min(total, 18000)); // clamp 4–18 seconds
+}
+
+async function sendTyping(client: TelegramClient, peer: unknown) {
+  try {
+    const input = await client.getInputEntity(peer as Parameters<TelegramClient['getInputEntity']>[0]);
+    await client.invoke(
+      new Api.messages.SetTyping({
+        peer: input,
+        action: new Api.SendMessageTypingAction(),
+      })
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+async function waitWithTyping(client: TelegramClient, peer: unknown, delayMs: number) {
+  const started = Date.now();
+  await sendTyping(client, peer);
+  while (Date.now() - started < delayMs) {
+    const remaining = delayMs - (Date.now() - started);
+    await sleep(Math.min(3500, remaining));
+    if (Date.now() - started < delayMs) {
+      await sendTyping(client, peer);
+    }
+  }
+}
+
 function detectPrivate(event: NewMessageEvent, telegramChatId: string): boolean {
   if (typeof event.isPrivate === 'boolean') return event.isPrivate;
   // Private user peers are positive; groups/channels/supergroups are negative / -100…
@@ -128,17 +171,8 @@ export async function maybeAutoReply(params: {
       })
       .filter((m) => m.content.trim().length > 0);
 
-    try {
-      const peer = await client.getInputEntity(message.peerId || message.chatId!);
-      await client.invoke(
-        new Api.messages.SetTyping({
-          peer,
-          action: new Api.SendMessageTypingAction(),
-        })
-      );
-    } catch {
-      /* ignore */
-    }
+    const peer = message.peerId || message.chatId!;
+    await sendTyping(client, peer);
 
     const displayName =
       [account.firstName, account.lastName].filter(Boolean).join(' ').trim() ||
@@ -169,8 +203,17 @@ You are chatting as a real human named "${displayName}".
     }
     if (answer.length > 3500) answer = `${answer.slice(0, 3490)}…`;
 
-    // Prefer peer entity for reliable delivery across GramJS versions
-    const peer = message.peerId || message.chatId!;
+    // Human-like pause: varies by msg length + random seconds (typing indicator kept alive)
+    const delayMs = humanReplyDelayMs(text.length, answer.length);
+    logger.info('Personal Telegram human delay', {
+      accountId,
+      telegramChatId,
+      delaySec: Math.round(delayMs / 1000),
+      inputLen: text.length,
+      outputLen: answer.length,
+    });
+    await waitWithTyping(client, peer, delayMs);
+
     await client.sendMessage(peer, {
       message: answer,
       replyTo: message.id,
