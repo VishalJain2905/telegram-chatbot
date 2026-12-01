@@ -7,6 +7,7 @@ export type KnowledgeSourceType =
   | 'WEBSITE'
   | 'DATABASE'
   | 'TELEGRAM_LEARN'
+  | 'PERSONAL_TELEGRAM'
   | 'API';
 export type ProcessingStatus =
   | 'PENDING'
@@ -23,7 +24,24 @@ export type IngestionJobType =
   | 'WEBSITE_CRAWL'
   | 'DATABASE_SYNC'
   | 'REINDEX'
-  | 'DELETE';
+  | 'DELETE'
+  | 'PERSONAL_TELEGRAM_IMPORT'
+  | 'PERSONAL_TELEGRAM_SYNC';
+export type PersonalTelegramAuthStatus =
+  | 'DISCONNECTED'
+  | 'PENDING_OTP'
+  | 'PENDING_2FA'
+  | 'CONNECTED'
+  | 'ERROR';
+export type PersonalTelegramChatType = 'PRIVATE' | 'GROUP' | 'CHANNEL' | 'SUPERGROUP' | 'UNKNOWN';
+export type PersonalTelegramJobKind = 'HISTORICAL_IMPORT' | 'LIVE_SYNC' | 'INDEX';
+export type PersonalTelegramJobStatus =
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'PAUSED'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLED';
 
 const adminUserSchema = new Schema(
   {
@@ -94,7 +112,15 @@ const knowledgeDocumentSchema = new Schema(
     storageUrl: String,
     sourceType: {
       type: String,
-      enum: ['DOCUMENT', 'CHAT_HISTORY', 'WEBSITE', 'DATABASE', 'TELEGRAM_LEARN', 'API'],
+      enum: [
+        'DOCUMENT',
+        'CHAT_HISTORY',
+        'WEBSITE',
+        'DATABASE',
+        'TELEGRAM_LEARN',
+        'PERSONAL_TELEGRAM',
+        'API',
+      ],
       required: true,
     },
     category: String,
@@ -207,7 +233,16 @@ const ingestionJobSchema = new Schema(
     dbConnId: { type: Schema.Types.ObjectId, ref: 'DatabaseConnection' },
     type: {
       type: String,
-      enum: ['DOCUMENT', 'CHAT_HISTORY', 'WEBSITE_CRAWL', 'DATABASE_SYNC', 'REINDEX', 'DELETE'],
+      enum: [
+        'DOCUMENT',
+        'CHAT_HISTORY',
+        'WEBSITE_CRAWL',
+        'DATABASE_SYNC',
+        'REINDEX',
+        'DELETE',
+        'PERSONAL_TELEGRAM_IMPORT',
+        'PERSONAL_TELEGRAM_SYNC',
+      ],
       required: true,
     },
     status: {
@@ -319,7 +354,15 @@ const knowledgeSourceSchema = new Schema(
     name: { type: String, required: true },
     type: {
       type: String,
-      enum: ['DOCUMENT', 'CHAT_HISTORY', 'WEBSITE', 'DATABASE', 'TELEGRAM_LEARN', 'API'],
+      enum: [
+        'DOCUMENT',
+        'CHAT_HISTORY',
+        'WEBSITE',
+        'DATABASE',
+        'TELEGRAM_LEARN',
+        'PERSONAL_TELEGRAM',
+        'API',
+      ],
       required: true,
     },
     description: String,
@@ -327,6 +370,173 @@ const knowledgeSourceSchema = new Schema(
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
+);
+
+/** Personal Telegram (MTProto) account — session encrypted at rest */
+const personalTelegramAccountSchema = new Schema(
+  {
+    adminUserId: { type: Schema.Types.ObjectId, ref: 'AdminUser', index: true },
+    phone: { type: String, required: true },
+    apiId: { type: Number, required: true },
+    apiHashEnc: { type: String, required: true },
+    sessionEnc: { type: String, default: '' },
+    phoneCodeHashEnc: { type: String, default: '' },
+    authStatus: {
+      type: String,
+      enum: ['DISCONNECTED', 'PENDING_OTP', 'PENDING_2FA', 'CONNECTED', 'ERROR'],
+      default: 'DISCONNECTED',
+      index: true,
+    },
+    telegramUserId: String,
+    username: String,
+    firstName: String,
+    lastName: String,
+    liveSyncEnabled: { type: Boolean, default: false },
+    lastSyncAt: Date,
+    lastError: String,
+    connectedAt: Date,
+    disconnectedAt: Date,
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: true }
+);
+personalTelegramAccountSchema.index({ phone: 1, adminUserId: 1 });
+
+const personalTelegramChatSchema = new Schema(
+  {
+    accountId: {
+      type: Schema.Types.ObjectId,
+      ref: 'PersonalTelegramAccount',
+      required: true,
+      index: true,
+    },
+    telegramChatId: { type: String, required: true },
+    accessHash: String,
+    title: String,
+    username: String,
+    chatType: {
+      type: String,
+      enum: ['PRIVATE', 'GROUP', 'CHANNEL', 'SUPERGROUP', 'UNKNOWN'],
+      default: 'UNKNOWN',
+    },
+    isSelected: { type: Boolean, default: false, index: true },
+    isExcluded: { type: Boolean, default: false },
+    syncEnabled: { type: Boolean, default: false },
+    lastMessageId: { type: String, default: '' },
+    lastSyncedMessageId: { type: String, default: '' },
+    importedMessageCount: { type: Number, default: 0 },
+    knowledgeDocumentId: { type: Schema.Types.ObjectId, ref: 'KnowledgeDocument' },
+    indexStatus: {
+      type: String,
+      enum: ['PENDING', 'QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED', 'DELETED'],
+      default: 'PENDING',
+    },
+    reviewApproved: { type: Boolean, default: false },
+    lastImportedAt: Date,
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: true }
+);
+personalTelegramChatSchema.index({ accountId: 1, telegramChatId: 1 }, { unique: true });
+
+const personalTelegramMessageSchema = new Schema(
+  {
+    accountId: {
+      type: Schema.Types.ObjectId,
+      ref: 'PersonalTelegramAccount',
+      required: true,
+      index: true,
+    },
+    chatId: {
+      type: Schema.Types.ObjectId,
+      ref: 'PersonalTelegramChat',
+      required: true,
+      index: true,
+    },
+    telegramMessageId: { type: String, required: true },
+    senderId: String,
+    senderName: String,
+    text: { type: String, default: '' },
+    hasMedia: { type: Boolean, default: false },
+    mediaType: String,
+    caption: String,
+    messageDate: { type: Date, required: true, index: true },
+    contentHash: { type: String, required: true, index: true },
+    isDeleted: { type: Boolean, default: false },
+    isEdited: { type: Boolean, default: false },
+    sanitizedText: String,
+    indexed: { type: Boolean, default: false },
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: { createdAt: true, updatedAt: true } }
+);
+personalTelegramMessageSchema.index(
+  { chatId: 1, telegramMessageId: 1 },
+  { unique: true }
+);
+
+const personalTelegramSyncJobSchema = new Schema(
+  {
+    accountId: {
+      type: Schema.Types.ObjectId,
+      ref: 'PersonalTelegramAccount',
+      required: true,
+      index: true,
+    },
+    kind: {
+      type: String,
+      enum: ['HISTORICAL_IMPORT', 'LIVE_SYNC', 'INDEX'],
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['QUEUED', 'RUNNING', 'PAUSED', 'COMPLETED', 'FAILED', 'CANCELLED'],
+      default: 'QUEUED',
+      index: true,
+    },
+    chatIds: [{ type: Schema.Types.ObjectId, ref: 'PersonalTelegramChat' }],
+    dateFrom: Date,
+    dateTo: Date,
+    autoIndex: { type: Boolean, default: false },
+    progress: { type: Number, default: 0 },
+    totalItems: { type: Number, default: 0 },
+    processedItems: { type: Number, default: 0 },
+    successCount: { type: Number, default: 0 },
+    failCount: { type: Number, default: 0 },
+    errorMessage: String,
+    logs: { type: [String], default: [] },
+    startedAt: Date,
+    completedAt: Date,
+    pausedAt: Date,
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: true }
+);
+
+const personalTelegramImportHistorySchema = new Schema(
+  {
+    accountId: {
+      type: Schema.Types.ObjectId,
+      ref: 'PersonalTelegramAccount',
+      required: true,
+      index: true,
+    },
+    jobId: { type: Schema.Types.ObjectId, ref: 'PersonalTelegramSyncJob', index: true },
+    chatId: { type: Schema.Types.ObjectId, ref: 'PersonalTelegramChat', index: true },
+    messagesImported: { type: Number, default: 0 },
+    messagesSkipped: { type: Number, default: 0 },
+    documentId: { type: Schema.Types.ObjectId, ref: 'KnowledgeDocument' },
+    status: {
+      type: String,
+      enum: ['PENDING', 'QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED', 'DELETED'],
+      default: 'COMPLETED',
+    },
+    errorMessage: String,
+    dateFrom: Date,
+    dateTo: Date,
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: { createdAt: true, updatedAt: false } }
 );
 
 function toJSONTransform(_doc: unknown, ret: Record<string, unknown>) {
@@ -354,6 +564,11 @@ for (const schema of [
   webhookEventSchema,
   faqStatSchema,
   knowledgeSourceSchema,
+  personalTelegramAccountSchema,
+  personalTelegramChatSchema,
+  personalTelegramMessageSchema,
+  personalTelegramSyncJobSchema,
+  personalTelegramImportHistorySchema,
 ]) {
   schema.set('toJSON', { transform: toJSONTransform });
   schema.set('toObject', { transform: toJSONTransform });
@@ -390,6 +605,21 @@ export const UsageAnalytics =
 export const WebhookEvent =
   mongoose.models.WebhookEvent || mongoose.model('WebhookEvent', webhookEventSchema);
 export const FaqStat = mongoose.models.FaqStat || mongoose.model('FaqStat', faqStatSchema);
+export const PersonalTelegramAccount =
+  mongoose.models.PersonalTelegramAccount ||
+  mongoose.model('PersonalTelegramAccount', personalTelegramAccountSchema);
+export const PersonalTelegramChat =
+  mongoose.models.PersonalTelegramChat ||
+  mongoose.model('PersonalTelegramChat', personalTelegramChatSchema);
+export const PersonalTelegramMessage =
+  mongoose.models.PersonalTelegramMessage ||
+  mongoose.model('PersonalTelegramMessage', personalTelegramMessageSchema);
+export const PersonalTelegramSyncJob =
+  mongoose.models.PersonalTelegramSyncJob ||
+  mongoose.model('PersonalTelegramSyncJob', personalTelegramSyncJobSchema);
+export const PersonalTelegramImportHistory =
+  mongoose.models.PersonalTelegramImportHistory ||
+  mongoose.model('PersonalTelegramImportHistory', personalTelegramImportHistorySchema);
 
 export function idOf(doc: { id?: string; _id?: Types.ObjectId | string }): string {
   return String(doc.id || doc._id);

@@ -10,6 +10,7 @@ import knowledgeRoutes from './routes/knowledge';
 import chatRoutes from './routes/chats';
 import analyticsRoutes from './routes/analytics';
 import aiConfigRoutes from './routes/aiConfig';
+import personalTelegramRoutes from './routes/personalTelegram';
 
 export function createApp() {
   const app = express();
@@ -102,6 +103,7 @@ export function createApp() {
   app.use('/api/chats', chatRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/ai', aiConfigRoutes);
+  app.use('/api/personal-telegram', personalTelegramRoutes);
 
   app.use(errorHandler);
   return app;

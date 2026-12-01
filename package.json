@@ -29,6 +29,7 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
+    "input": "^1.0.1",
     "ioredis": "^5.4.2",
     "jsonwebtoken": "^9.0.2",
     "mammoth": "^1.8.0",
@@ -39,6 +40,7 @@
     "pdf-parse": "^1.1.1",
     "pg": "^8.13.1",
     "robots-parser": "^3.0.1",
+    "telegram": "^2.26.22",
     "winston": "^3.17.0",
     "xlsx": "^0.18.5",
     "zod": "^3.24.1"

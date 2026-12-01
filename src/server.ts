@@ -9,6 +9,7 @@ import { seedDefaults } from './seed';
 import { KnowledgeChunk, KnowledgeDocument } from './models';
 import { startInlineWorkers } from './workers/startWorkers';
 import { initQueues } from './services/jobs/queues';
+import { restoreLiveSyncOnBoot } from './services/personalTelegram/liveSync';
 
 async function bootstrap() {
   await connectMongo();
@@ -27,6 +28,13 @@ async function bootstrap() {
   const port = env.PORT;
   app.listen(port, '0.0.0.0', () => {
     logger.info(`API listening on port ${port}`, { redis: redisAvailable });
+  });
+
+  // Restore personal Telegram live sync listeners (MTProto) if previously enabled
+  void restoreLiveSyncOnBoot().catch((error) => {
+    logger.warn('Personal Telegram live sync restore skipped', {
+      error: error instanceof Error ? error.message : String(error),
+    });
   });
 
   // Prefer APP_URL; on Render fall back to RENDER_EXTERNAL_URL so webhooks still register

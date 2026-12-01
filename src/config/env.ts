@@ -21,6 +21,15 @@ const envSchema = z.object({
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_PATH: z.string().default('/api/telegram/webhook'),
 
+  // Personal Telegram (MTProto / GramJS) — optional defaults; per-account credentials preferred
+  TELEGRAM_API_ID: z.coerce.number().optional().default(0),
+  TELEGRAM_API_HASH: z.string().optional().default(''),
+  PERSONAL_TELEGRAM_SYNC_ENABLED: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
+
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
   OPENAI_EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
